@@ -25,10 +25,12 @@ class _AddEnvPageState extends ConsumerState<AddEnvPage>
     with LazyLoadState<AddEnvPage> {
   late EnvBean envBean;
 
+  bool get isEdit => envBean.sId != null && envBean.sId!.isNotEmpty;
+
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _valueController = TextEditingController();
   final TextEditingController _remarkController = TextEditingController();
-  FocusNode focusNode = FocusNode();
+  final FocusNode _nameFocusNode = FocusNode();
 
   @override
   void initState() {
@@ -41,6 +43,15 @@ class _AddEnvPageState extends ConsumerState<AddEnvPage>
     } else {
       envBean = EnvBean();
     }
+  }
+
+  @override
+  void dispose() {
+    _nameFocusNode.dispose();
+    _nameController.dispose();
+    _valueController.dispose();
+    _remarkController.dispose();
+    super.dispose();
   }
 
   @override
@@ -75,9 +86,7 @@ class _AddEnvPageState extends ConsumerState<AddEnvPage>
                     const TitleWidget("名称", required: true),
                     const SizedBox(height: 10),
                     TextField(
-                      focusNode: (envBean.sId == null || envBean.sId!.isEmpty)
-                          ? focusNode
-                          : null,
+                      focusNode: _nameFocusNode,
                       controller: _nameController,
                       maxLines: 3,
                       minLines: 1,
@@ -97,9 +106,6 @@ class _AddEnvPageState extends ConsumerState<AddEnvPage>
                     const TitleWidget("值", required: true),
                     const SizedBox(height: 10),
                     TextField(
-                      focusNode: (envBean.sId == null || envBean.sId!.isEmpty)
-                          ? null
-                          : focusNode,
                       controller: _valueController,
                       maxLines: 8,
                       minLines: 1,
@@ -181,6 +187,8 @@ class _AddEnvPageState extends ConsumerState<AddEnvPage>
 
   @override
   void onLazyLoad() {
-    focusNode.requestFocus();
+    if (!isEdit) {
+      _nameFocusNode.requestFocus();
+    }
   }
 }
