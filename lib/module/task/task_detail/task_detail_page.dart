@@ -16,6 +16,7 @@ import 'package:qinglong_app/module/task/intime_log/intime_log_page.dart';
 import 'package:qinglong_app/module/task/cron_instance_page.dart';
 import 'package:qinglong_app/main.dart' show logger;
 import 'package:qinglong_app/module/task/task_bean.dart';
+import 'package:qinglong_app/module/task/task_script_parser.dart';
 import 'package:qinglong_app/utils/extension.dart';
 import 'package:qinglong_app/utils/utils.dart';
 import 'package:timezone/standalone.dart';
@@ -76,6 +77,10 @@ class TaskDetailPageState extends ConsumerState<TaskDetailPage>
 
   @override
   Widget build(BuildContext context) {
+    // 命令指向的脚本引用，解析一次供「脚本」行复用。
+    final TaskScriptRef? scriptRef = resolveTaskScript(
+      widget.taskBean.command,
+    );
     Widget body;
 
     if (isLoading) {
@@ -109,10 +114,7 @@ class TaskDetailPageState extends ConsumerState<TaskDetailPage>
                         desc: widget.taskBean.command ?? "",
                       ),
                       Visibility(
-                        visible:
-                            widget.taskBean.command != null &&
-                            widget.taskBean.command!.isNotEmpty &&
-                            widget.taskBean.command!.startsWith("task "),
+                        visible: scriptRef != null,
                         child: TaskDetailCell(
                           title: "脚本",
                           suffixIcon: Icon(
@@ -123,47 +125,20 @@ class TaskDetailPageState extends ConsumerState<TaskDetailPage>
                                 .themeColor
                                 .descColor(),
                           ),
-                          desc:
-                              widget.taskBean.command?.replaceAll(
-                                "task ",
-                                "",
-                              ) ??
-                              "-",
+                          desc: scriptRef == null
+                              ? "-"
+                              : scriptRef.path.isEmpty
+                              ? scriptRef.title
+                              : "${scriptRef.path}/${scriptRef.title}",
                           taped: () {
-                            if (widget.taskBean.command == null ||
-                                widget.taskBean.command!.isEmpty) {
-                              return;
-                            }
-                            if (!(widget.taskBean.command?.startsWith(
-                                  "task ",
-                                ) ??
-                                true)) {
-                              return;
-                            }
-
-                            String path =
-                                widget.taskBean.command
-                                    ?.replaceAll("task ", "")
-                                    .trim() ??
-                                "";
-
-                            if (!path.contains("/")) {
-                              Navigator.of(context).pushNamed(
-                                Routes.routeScriptDetail,
-                                arguments: {"title": path.trim(), "path": ""},
-                              );
-                            } else {
-                              List<String> paths = path.split("/");
-                              if (paths.length == 2) {
-                                Navigator.of(context).pushNamed(
-                                  Routes.routeScriptDetail,
-                                  arguments: {
-                                    "title": paths[1],
-                                    "path": paths[0],
-                                  },
-                                );
-                              }
-                            }
+                            if (scriptRef == null) return;
+                            Navigator.of(context).pushNamed(
+                              Routes.routeScriptDetail,
+                              arguments: {
+                                "title": scriptRef.title,
+                                "path": scriptRef.path,
+                              },
+                            );
                           },
                         ),
                       ),
@@ -724,62 +699,69 @@ class TaskDetailCell extends ConsumerWidget {
       left = true;
     }
 
+    final Widget content = Row(
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            color: ref.watch(themeProvider).themeColor.titleColor(),
+            fontSize: 16,
+          ),
+        ),
+        const SizedBox(width: 30),
+        desc != null
+            ? Expanded(
+                child: Align(
+                  alignment: left
+                      ? Alignment.centerLeft
+                      : Alignment.centerRight,
+                  child: SelectableText(
+                    desc!,
+                    selectionHeightStyle: BoxHeightStyle.max,
+                    selectionWidthStyle: BoxWidthStyle.max,
+                    // 保留文字区域自身的点击，避免被外层 GestureDetector 抢走选择手势
+                    onTap: () {
+                      if (taped != null) {
+                        taped!();
+                      }
+                    },
+                    style: TextStyle(
+                      color: ref.watch(themeProvider).themeColor.descColor(),
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              )
+            : Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: icon!,
+                ),
+              ),
+        suffixIcon == null
+            ? const SizedBox.shrink()
+            : Padding(
+                padding: const EdgeInsets.only(left: 15),
+                child: suffixIcon!,
+              ),
+        const SizedBox(width: 15),
+      ],
+    );
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.only(top: 10, left: 15, bottom: 10),
-          child: Row(
-            children: [
-              Text(
-                title,
-                style: TextStyle(
-                  color: ref.watch(themeProvider).themeColor.titleColor(),
-                  fontSize: 16,
-                ),
-              ),
-              const SizedBox(width: 30),
-              desc != null
-                  ? Expanded(
-                      child: Align(
-                        alignment: left
-                            ? Alignment.centerLeft
-                            : Alignment.centerRight,
-                        child: SelectableText(
-                          desc!,
-                          selectionHeightStyle: BoxHeightStyle.max,
-                          selectionWidthStyle: BoxWidthStyle.max,
-                          onTap: () {
-                            if (taped != null) {
-                              taped!();
-                            }
-                          },
-                          style: TextStyle(
-                            color: ref
-                                .watch(themeProvider)
-                                .themeColor
-                                .descColor(),
-                            fontSize: 16,
-                          ),
-                        ),
-                      ),
-                    )
-                  : Expanded(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: icon!,
-                      ),
-                    ),
-              suffixIcon == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(left: 15),
-                      child: suffixIcon!,
-                    ),
-              const SizedBox(width: 15),
-            ],
-          ),
+          // 整行可点：标题、箭头与留白都触发回调；文字区域由内层 SelectableText 处理
+          child: taped != null
+              ? GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => taped!(),
+                  child: content,
+                )
+              : content,
         ),
         hideDivide ? const SizedBox.shrink() : const Divider(indent: 15),
       ],

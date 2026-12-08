@@ -19,6 +19,7 @@ import 'package:qinglong_app/base/ui/search_cell.dart';
 import 'package:qinglong_app/module/task/add_task_page.dart';
 import 'package:qinglong_app/module/task/intime_log/intime_log_page.dart';
 import 'package:qinglong_app/module/task/task_bean.dart';
+import 'package:qinglong_app/module/task/task_script_parser.dart';
 import 'package:qinglong_app/module/task/task_viewmodel.dart';
 import 'package:qinglong_app/utils/extension.dart';
 import 'package:qinglong_app/utils/sp_utils.dart';
@@ -1146,6 +1147,8 @@ class TaskItemCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 命令指向的脚本引用，决定是否展示「查看脚本」快捷入口。
+    final TaskScriptRef? scriptRef = resolveTaskScript(bean.command);
     // 滑动时卡片圆角归零与方形菜单平直对接，关闭后恢复圆角；
     // 边距放 Slidable 外层，保证菜单与卡片同宽、不贴屏幕边缘
     return Padding(
@@ -1155,7 +1158,7 @@ class TaskItemCell extends StatelessWidget {
         key: ValueKey(bean.sId),
         endActionPane: ActionPane(
           motion: const StretchMotion(),
-          extentRatio: 0.7,
+          extentRatio: scriptRef != null ? 0.85 : 0.7,
           children: [
             SlidableAction(
               backgroundColor: const Color(0xff5D5E70),
@@ -1170,6 +1173,13 @@ class TaskItemCell extends StatelessWidget {
               foregroundColor: Colors.white,
               icon: CupertinoIcons.pencil_outline,
             ),
+            if (scriptRef != null)
+              SlidableAction(
+                backgroundColor: const Color(0xff2E9BC6),
+                onPressed: (_) => viewScript(context, scriptRef),
+                foregroundColor: Colors.white,
+                icon: CupertinoIcons.doc_text,
+              ),
             SlidableAction(
               backgroundColor: const Color(0xffF19A39),
               onPressed: (_) {
@@ -1516,6 +1526,28 @@ class TaskItemCell extends StatelessWidget {
             }
           });
         });
+  }
+
+  /// 快捷查看任务脚本：跳转脚本详情，返回后延迟刷新任务列表。
+  void viewScript(BuildContext context, TaskScriptRef scriptRef) {
+    Navigator.of(context)
+        .pushNamed(
+          Routes.routeScriptDetail,
+          arguments: {"title": scriptRef.title, "path": scriptRef.path},
+        )
+        .then((value) {
+      Future.delayed(const Duration(milliseconds: 500), () {
+        if (context.mounted) {
+          ref
+              .read(
+                SingleAccountPageState.ofTaskProvider(context)(
+                  getProviderName(context),
+                ).notifier,
+              )
+              .loadData(context, false);
+        }
+      });
+    });
   }
 
   void enableTask(BuildContext context) {
