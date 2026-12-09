@@ -132,6 +132,34 @@ jobs:
       - name: 整理 APK 文件名
         run: cp build/app/outputs/flutter-apk/app-release.apk "${{ steps.version.outputs.apk_file }}"
 
+      - name: 生成 Release 说明
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          TAG="${{ steps.version.outputs.tag }}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## " ver "$" { flag = 1; next }
+            flag && /^## / { exit }
+            flag { print }
+          ' CHANGELOG.md > release_notes.md
+          if [ ! -s release_notes.md ]; then
+            echo "本次发布未在 CHANGELOG.md 中找到 $VERSION 的更新说明。" > release_notes.md
+          fi
+          PREV=$(git tag -l "v*" --sort=-v:refname | grep -v "^${TAG}$" | head -n1)
+          {
+            echo "## 更新内容"
+            echo
+            cat release_notes.md
+            echo
+            echo "---"
+            echo
+            echo "- 版本：\`${TAG}\`"
+            echo "- 提交：\`${GITHUB_SHA}\`"
+            echo "- 构建来源：\`${GITHUB_REF_NAME}\`"
+            if [ -n "$PREV" ]; then
+              echo "- 完整变更：https://github.com/${GITHUB_REPOSITORY}/compare/${PREV}...${TAG}"
+            fi
+          } > release_body.md
+
       - name: 发布到 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -139,10 +167,6 @@ jobs:
           name: ${{ steps.version.outputs.tag }}
           prerelease: false
           make_latest: true
-          generate_release_notes: true
-          append_body: true
-          body: |
-            自动构建来源：`${{ github.ref_name }}`
-            提交：`${{ github.sha }}`
-            版本：`${{ steps.version.outputs.tag }}`
+          generate_release_notes: false
+          body_path: release_body.md
           files: ${{ steps.version.outputs.apk_file }}
