@@ -121,7 +121,6 @@ class TaskPageState extends ConsumerState<TaskPage>
     _tabController = TabController(length: 4, vsync: this);
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scrollController.addListener(_onScrollLoadMore);
     _tabController!.addListener(_onTabChanged);
     searchText.addListener(() {
       setState(() {});
@@ -161,24 +160,6 @@ class TaskPageState extends ConsumerState<TaskPage>
       return;
     }
     model.switchTab(context, index, searchText.text);
-  }
-
-  /// 列表滑到底部时自动加载下一页（20 条/页）
-  void _onScrollLoadMore() {
-    if (!_scrollController.hasClients) {
-      return;
-    }
-    final ScrollPosition position = _scrollController.position;
-    if (position.pixels < position.maxScrollExtent - 200) {
-      return;
-    }
-    final model = ref.read(
-      SingleAccountPageState.ofTaskProvider(context)(getProviderName(context))
-          .notifier,
-    );
-    if (model.hasMore && !model.loadingMore) {
-      model.loadMore(context);
-    }
   }
 
   double searchCellHeight = 55;
@@ -705,7 +686,6 @@ class TaskPageState extends ConsumerState<TaskPage>
   void dispose() {
     _searchTimer?.cancel();
     _tabController?.removeListener(_onTabChanged);
-    _scrollController.removeListener(_onScrollLoadMore);
     WidgetsBinding.instance.removeObserver(this);
     removeOverlay();
     super.dispose();
@@ -1065,63 +1045,128 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListView.separated(
-      padding: EdgeInsets.only(
-        bottom: kBottomNavigationBarHeight + 50,
-        top: widget.onlyShowPullRepo ? 0 : kToolbarHeight,
+    final Color descColor = ref.watch(themeProvider).themeColor.descColor();
+    // 监听内层列表自身的滚动：外层 NestedScrollView 的 maxScrollExtent 只覆盖头部，
+    // 不能作为翻页触发依据
+    return NotificationListener<ScrollNotification>(
+      onNotification: (ScrollNotification n) {
+        // depth == 0 表示只接收当前 ListView 自己的滚动通知
+        if (n.depth != 0 || n.metrics.axis != Axis.vertical) {
+          return false;
+        }
+        final TaskViewModel model = widget.model;
+        if (n.metrics.extentAfter < 300 &&
+            model.hasMore &&
+            !model.loadingMore &&
+            !model.loadMoreFailed &&
+            !model.tabLoading) {
+          model.loadMore(context);
+        }
+        return false;
+      },
+      child: ListView.separated(
+        padding: EdgeInsets.only(
+          bottom: kBottomNavigationBarHeight + 50,
+          top: widget.onlyShowPullRepo ? 0 : kToolbarHeight,
+        ),
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        itemBuilder: (context, index) {
+          // 末项为翻页状态区
+          if (index == widget.list.length) {
+            return _buildFooter(context, descColor);
+          }
+          TaskBean item = widget.list[index];
+          if (widget.searchText.isEmpty ||
+              (item.name?.toLowerCase().contains(
+                    widget.searchText.toLowerCase(),
+                  ) ??
+                  false) ||
+              (item.command?.toLowerCase().contains(
+                    widget.searchText.toLowerCase(),
+                  ) ??
+                  false) ||
+              (item.schedule?.contains(widget.searchText.toLowerCase()) ??
+                  false)) {
+            return TaskItemCell(
+              item,
+              ref,
+              editMode: widget.editMode,
+              checkedCallback: (id) {
+                widget.changed(id);
+              },
+              checked: widget.checked.contains(widget.list[index].sId),
+            );
+          } else {
+            return const SizedBox.shrink();
+          }
+        },
+        itemCount: widget.list.length + 1,
+        separatorBuilder: (BuildContext context, int index) {
+          if (index >= widget.list.length) {
+            return const SizedBox.shrink();
+          }
+          TaskBean item = widget.list[index];
+          if (widget.searchText.isEmpty ||
+              (item.name?.toLowerCase().contains(
+                    widget.searchText.toLowerCase(),
+                  ) ??
+                  false) ||
+              (item.command?.toLowerCase().contains(
+                    widget.searchText.toLowerCase(),
+                  ) ??
+                  false) ||
+              (item.schedule?.contains(widget.searchText.toLowerCase()) ??
+                  false)) {
+            // 与环境变量列表一致：不加额外间隔，靠卡片自身 margin 形成间距
+            return const SizedBox.shrink();
+          } else {
+            return const SizedBox.shrink();
+          }
+        },
       ),
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      itemBuilder: (context, index) {
-        TaskBean item = widget.list[index];
-        if (widget.searchText.isEmpty ||
-            (item.name?.toLowerCase().contains(
-                  widget.searchText.toLowerCase(),
-                ) ??
-                false) ||
-            (item.command?.toLowerCase().contains(
-                  widget.searchText.toLowerCase(),
-                ) ??
-                false) ||
-            (item.schedule?.contains(widget.searchText.toLowerCase()) ??
-                false)) {
-          return TaskItemCell(
-            item,
-            ref,
-            editMode: widget.editMode,
-            checkedCallback: (id) {
-              widget.changed(id);
-            },
-            checked: widget.checked.contains(widget.list[index].sId),
-          );
-        } else {
-          return const SizedBox.shrink();
-        }
-      },
-      itemCount: widget.list.length,
-      separatorBuilder: (BuildContext context, int index) {
-        if (index >= widget.list.length) {
-          return const SizedBox.shrink();
-        }
-        TaskBean item = widget.list[index];
-        if (widget.searchText.isEmpty ||
-            (item.name?.toLowerCase().contains(
-                  widget.searchText.toLowerCase(),
-                ) ??
-                false) ||
-            (item.command?.toLowerCase().contains(
-                  widget.searchText.toLowerCase(),
-                ) ??
-                false) ||
-            (item.schedule?.contains(widget.searchText.toLowerCase()) ??
-                false)) {
-          // 与环境变量列表一致：不加额外间隔，靠卡片自身 margin 形成间距
-          return const SizedBox.shrink();
-        } else {
-          return const SizedBox.shrink();
-        }
-      },
+    );
+  }
+
+  /// 列表底部翻页状态区：加载中 / 失败重试 / 没有更多 / 上拉加载
+  Widget _buildFooter(BuildContext context, Color descColor) {
+    if (widget.onlyShowPullRepo) {
+      return const SizedBox.shrink();
+    }
+    final TaskViewModel model = widget.model;
+    final TextStyle style = TextStyle(fontSize: 13, color: descColor);
+    Widget child;
+    if (model.loadingMore) {
+      child = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CupertinoActivityIndicator(),
+          const SizedBox(width: 8),
+          Text("加载中…", style: style),
+        ],
+      );
+    } else if (model.loadMoreFailed) {
+      child = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          model.loadMoreFailed = false;
+          model.loadMore(context);
+        },
+        child: Text("加载失败，点击重试", style: style),
+      );
+    } else if (!model.hasMore && widget.list.isNotEmpty) {
+      child = Text("没有更多了", style: style);
+    } else {
+      child = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => model.loadMore(context),
+        child: Text("上拉加载更多", style: style),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(child: child),
     );
   }
 

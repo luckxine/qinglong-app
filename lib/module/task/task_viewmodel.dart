@@ -36,6 +36,9 @@ class TaskViewModel extends BaseViewModel {
   int total = 0;
   bool hasMore = true;
   bool loadingMore = false;
+
+  /// 翻页失败标记：保留已加载数据，footer 展示重试入口，不把整页换成错误页
+  bool loadMoreFailed = false;
   String lastSearch = "";
 
   /// 当前 Tab：0 全部 / 1 运行中 / 2 空闲中 / 3 已禁用
@@ -88,6 +91,8 @@ class TaskViewModel extends BaseViewModel {
     String? search,
     int? tab,
   ]) async {
+    // 重新拉取第一页意味着此前翻页失败状态失效
+    loadMoreFailed = false;
     if (search != null) {
       lastSearch = search;
     }
@@ -202,7 +207,6 @@ class TaskViewModel extends BaseViewModel {
     }
   }
 
-  /// 加载下一页（列表滚动到底部时触发）
   /// 切换 Tab：清空旧数据并立即进入 loading，避免弱网下继续展示上一个 Tab
   Future<void> switchTab(BuildContext context, int index, String search) async {
     if (currentTab == index) {
@@ -216,53 +220,84 @@ class TaskViewModel extends BaseViewModel {
     lastSearch = search;
     page = 1;
     hasMore = true;
+    // 旧 Tab 的在途翻页结果由 _requestSeq 丢弃，这里同步复位翻页状态
+    loadingMore = false;
+    loadMoreFailed = false;
     // 仅列表区 loading，避免整页（含状态栏）被替换导致无法继续切换
     tabLoading = true;
     success();
     await loadData(context, false, search, index);
   }
 
+  /// 加载下一页（列表滚动到底部时触发）
   Future<void> loadMore(BuildContext context) async {
-    if (loadingMore || !hasMore || currentTab == 2) {
+    if (tabLoading || loadingMore || !hasMore || loadMoreFailed) {
       return;
     }
+    // 先让 footer 立刻显示「加载中」，再发请求
     loadingMore = true;
+    loadMoreFailed = false;
+    notifyListeners();
+    // 捕获当前请求令牌：loadData 会自增 _requestSeq，使在途旧请求失效
+    final int seq = _requestSeq;
     final int tabAtRequest = currentTab;
     final int pageAtRequest = page;
-    final temp = await SingleAccountPageState.ofApi(context).crons2_13_09(
-      page: page + 1,
-      size: pageSize,
-      search: lastSearch,
-      filters: _tabFilters(),
-    );
-    loadingMore = false;
-    // Tab 已切换或列表已重载时丢弃过期分页结果，避免写错列表
-    if (tabAtRequest != currentTab || pageAtRequest != page) {
-      return;
-    }
-    if (temp.success && temp.bean != null) {
-      final List<TaskBean> items = temp.bean?.data ?? [];
-      final int? serverTotal = temp.bean?.total;
-      if (serverTotal != null) {
-        total = serverTotal;
+    try {
+      final temp = await SingleAccountPageState.ofApi(context).crons2_13_09(
+        page: page + 1,
+        size: pageSize,
+        search: lastSearch,
+        filters: _tabFilters(),
+      );
+      // Tab 已切换或列表已重载时丢弃过期分页结果，避免拼进新结果
+      if (seq != _requestSeq ||
+          tabAtRequest != currentTab ||
+          pageAtRequest != page) {
+        return;
       }
-      if (items.isNotEmpty) {
-        page++;
-        _currentList.addAll(items);
-        hasMore = serverTotal != null
-            ? _currentList.length < serverTotal
-            : items.length >= pageSize;
-        if (!identical(_currentList, list)) {
-          list.addAll(items);
+      if (temp.success && temp.bean != null) {
+        final List<TaskBean> items = temp.bean?.data ?? [];
+        final int? serverTotal = temp.bean?.total;
+        if (serverTotal != null) {
+          total = serverTotal;
         }
-        if (currentTab == 0 && context.mounted) {
-          sortList(context);
+        if (items.isEmpty) {
+          // 空页也标记到底，避免反复请求同一页
+          hasMore = false;
+          success();
+        } else {
+          page++;
+          // 按 sId 去重后再合并，避免失败重试导致同一页数据重复
+          final Set<String> ids = _currentList
+              .map((e) => e.sId)
+              .whereType<String>()
+              .toSet();
+          final List<TaskBean> fresh = items
+              .where((e) => e.sId == null || !ids.contains(e.sId))
+              .toList();
+          _currentList.addAll(fresh);
+          if (!identical(_currentList, list)) {
+            list.addAll(fresh);
+          }
+          hasMore = serverTotal != null
+              ? _currentList.length < serverTotal
+              : items.length >= pageSize;
+          if (currentTab == 0 && context.mounted) {
+            sortList(context);
+          }
+          success();
         }
+      } else {
+        // 保留已加载数据，仅标记失败供 footer 重试；不改变 hasMore
+        loadMoreFailed = true;
+        failToast(temp.message ?? "加载失败，请稍后重试", notify: true);
       }
-      success();
-    } else {
-      hasMore = false;
-      failed(temp.message, notify: true);
+    } catch (_) {
+      // http.dart 只捕获 DioException，其他异常也要复位状态避免永久卡死
+      loadMoreFailed = true;
+      failToast("加载失败，请稍后重试", notify: true);
+    } finally {
+      loadingMore = false;
     }
   }
 

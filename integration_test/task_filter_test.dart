@@ -215,6 +215,37 @@ void main() {
         reason: '已禁用应有 3 条',
       );
 
+      /// 追加 5 条空闲任务：21 条中 3 条禁用 → 空闲 18 条，再加 5 条共 23 条（>20）
+      for (int i = 0; i < 5; i++) {
+        await api(
+          "POST",
+          "/api/crons",
+          body: {
+            "name": "qa_ui_more_$i",
+            "command": "echo qa_ui_more_$i",
+            "schedule": "0 0 1 1 *",
+          },
+          token: token,
+        );
+      }
+      final Map<String, dynamic> moreList = await api(
+        "GET",
+        "/api/crons?page=1&size=100&searchValue=qa_ui_more_",
+        token: token,
+      );
+      final List<dynamic> moreItems =
+          ((moreList["data"] as Map?)?["data"] as List?) ?? [];
+      final List<int> moreIds = moreItems
+          .map((e) => e["id"])
+          .whereType<int>()
+          .toList();
+      expect(
+        moreIds.length,
+        greaterThanOrEqualTo(5),
+        reason: '追加任务应创建成功',
+      );
+      ids.addAll(moreIds);
+
       app.main();
       await settle(tester, 12);
 
@@ -253,6 +284,29 @@ void main() {
         find.textContaining('qa_ui_0').evaluate().isNotEmpty,
         isTrue,
         reason: '已禁用 Tab 应包含被禁用的 qa_ui_0',
+      );
+
+      /// 空闲中 Tab 分页：26 条中禁用 3 条 → 23 条。
+      /// 列表按创建时间倒序，第一页为 qa_ui_more_* + qa_ui_20..qa_ui_6，
+      /// 第二页才是 qa_ui_5 / qa_ui_4 / qa_ui_3。
+      await tapTab(tester, '空闲中');
+      await settle(tester, 4);
+      expect(
+        find.textContaining('qa_ui_20').evaluate().isNotEmpty,
+        isTrue,
+        reason: '空闲中首屏应包含第一页任务',
+      );
+      expect(
+        find.textContaining('qa_ui_3').evaluate().isEmpty,
+        isTrue,
+        reason: '空闲中第二页任务不应在首屏渲染',
+      );
+
+      await dragUp(tester);
+      expect(
+        find.textContaining('qa_ui_3').evaluate().isNotEmpty,
+        isTrue,
+        reason: '空闲中滚动到底应自动加载第二页任务',
       );
 
       // ignore: avoid_print
