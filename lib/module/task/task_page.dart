@@ -67,7 +67,7 @@ class TaskPageState extends ConsumerState<TaskPage>
               getProviderName(context),
             ).notifier,
           )
-          .loadData(context);
+          .refreshLoaded(context);
       if (MultiAccountPageState.actionRunAll ==
           MultiAccountPageState.useAction()) {
         ref
@@ -1559,40 +1559,24 @@ class TaskItemCell extends StatelessWidget {
           ),
         )
         .then((value) {
-          Future.delayed(const Duration(milliseconds: 500), () {
-            if (context.mounted) {
-              ref
-                  .read(
-                    SingleAccountPageState.ofTaskProvider(context)(
-                      getProviderName(context),
-                    ).notifier,
-                  )
-                  .loadData(context, false);
-            }
-          });
+          if (context.mounted) {
+            ref
+                .read(
+                  SingleAccountPageState.ofTaskProvider(context)(
+                    getProviderName(context),
+                  ).notifier,
+                )
+                .refreshLoaded(context);
+          }
         });
   }
 
-  /// 快捷查看任务脚本：跳转脚本详情，返回后延迟刷新任务列表。
+  /// 快捷查看任务脚本：跳转脚本详情，返回后不刷新，避免列表被拉回顶部。
   void viewScript(BuildContext context, TaskScriptRef scriptRef) {
-    Navigator.of(context)
-        .pushNamed(
-          Routes.routeScriptDetail,
-          arguments: {"title": scriptRef.title, "path": scriptRef.path},
-        )
-        .then((value) {
-      Future.delayed(const Duration(milliseconds: 500), () {
-        if (context.mounted) {
-          ref
-              .read(
-                SingleAccountPageState.ofTaskProvider(context)(
-                  getProviderName(context),
-                ).notifier,
-              )
-              .loadData(context, false);
-        }
-      });
-    });
+    Navigator.of(context).pushNamed(
+      Routes.routeScriptDetail,
+      arguments: {"title": scriptRef.title, "path": scriptRef.path},
+    );
   }
 
   void enableTask(BuildContext context) {

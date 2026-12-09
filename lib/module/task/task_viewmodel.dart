@@ -4,6 +4,7 @@ import 'package:qinglong_app/base/http/http.dart';
 import 'package:qinglong_app/base/single_account_page.dart';
 import 'package:qinglong_app/module/home/system_bean.dart';
 import 'package:qinglong_app/module/task/task_bean.dart';
+import 'package:qinglong_app/module/task/task_merge.dart';
 import 'package:qinglong_app/utils/extension.dart';
 
 import '../../main.dart';
@@ -204,6 +205,93 @@ class TaskViewModel extends BaseViewModel {
           failToast(result.message, notify: true);
         }
       }
+    }
+  }
+
+  /// 返回页面/恢复前台时的软刷新：只重拉已加载区间，保持 page 与滚动位置。
+  Future<void> refreshLoaded(BuildContext context) async {
+    // 生命周期回调可能在注册表未就绪时到达（测试 teardown、登出瞬间等）
+    final int accountIndex = SingleAccountPageState.of(context)?.index ?? 0;
+    if (!getIt.isRegistered<SystemBean>(
+      instanceName: accountIndex.toString(),
+    )) {
+      return;
+    }
+    // 低版本面板无分页能力，超长列表也不值得整段重拉，退回全量刷新
+    if (!getIt<SystemBean>(
+          instanceName: accountIndex.toString(),
+        ).isUpperVersion2_13_9() ||
+        page > 10) {
+      await loadData(context, false);
+      return;
+    }
+
+    // 使在途 loadMore 失效
+    final int seq = ++_requestSeq;
+    final int tabAtRequest = currentTab;
+    final int pageAtRequest = page;
+    try {
+      final temp = await SingleAccountPageState.ofApi(context).crons2_13_09(
+        page: 1,
+        size: pageAtRequest * pageSize,
+        search: lastSearch,
+        filters: _tabFilters(),
+      );
+      if (seq != _requestSeq ||
+          tabAtRequest != currentTab ||
+          pageAtRequest != page) {
+        return;
+      }
+      // 软刷新失败保持现有数据，不 toast、不动列表
+      if (!temp.success || temp.bean == null) {
+        return;
+      }
+      final List<TaskBean> data = temp.bean?.data ?? [];
+      final int? serverTotal = temp.bean?.total;
+      if (serverTotal != null) {
+        total = serverTotal;
+      }
+      if (currentTab == 0) {
+        final List<TaskBean> merged = mergeLoadedTasks(list, data);
+        list
+          ..clear()
+          ..addAll(merged);
+        if (context.mounted) {
+          sortList(context);
+        }
+        hasMore = serverTotal != null
+            ? list.length < serverTotal
+            : data.length >= pageAtRequest * pageSize;
+      } else {
+        // 过滤 Tab 的成员可能随状态变化，直接以服务端结果替换
+        final List<TaskBean> replaced = <TaskBean>[];
+        final Set<String> seen = <String>{};
+        for (final TaskBean item in data) {
+          final String? id = item.sId;
+          if (id == null || seen.add(id)) {
+            replaced.add(item);
+          }
+        }
+        _currentList
+          ..clear()
+          ..addAll(replaced);
+        if (!identical(_currentList, list)) {
+          list
+            ..clear()
+            ..addAll(replaced);
+        }
+        final int newPage = (replaced.length / pageSize).ceil();
+        page = newPage < 1
+            ? 1
+            : (newPage > pageAtRequest ? pageAtRequest : newPage);
+        hasMore = serverTotal != null
+            ? replaced.length < serverTotal
+            : replaced.length >= page * pageSize;
+      }
+      loadMoreFailed = false;
+      success();
+    } catch (_) {
+      // 软刷新失败保持现有数据
     }
   }
 
@@ -409,7 +497,7 @@ class TaskViewModel extends BaseViewModel {
     ).startTasks(crons);
     if (result.success) {
       if (context.mounted) {
-        loadData(context, false);
+        refreshLoaded(context);
       }
     } else {
       failToast(result.message, notify: true);
@@ -422,7 +510,7 @@ class TaskViewModel extends BaseViewModel {
     ).stopTasks(crons);
     if (result.success) {
       if (context.mounted) {
-        loadData(context, false);
+        refreshLoaded(context);
       }
     } else {
       failToast(result.message, notify: true);

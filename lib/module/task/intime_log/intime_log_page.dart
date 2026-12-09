@@ -137,10 +137,18 @@ class InTimeLogPageState extends ConsumerState<InTimeLogPage>
             // 主题覆盖后 FAB 默认配色对比度过低，显式指定主色底+白图标
             backgroundColor: const Color(0xFF20b54f),
             foregroundColor: Colors.white,
-            onPressed: () {
-              setState(() {
-                alwaysAuthScroll = !alwaysAuthScroll;
-              });
+            onPressed: () async {
+              final bool next = !alwaysAuthScroll;
+              setState(() => alwaysAuthScroll = next);
+              await SpUtil.putBool(spLogAutoJump2Bottom, next);
+              if (next && (controller?.hasClients ?? false)) {
+                controller!.animateTo(
+                  controller!.position.maxScrollExtent,
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.linear,
+                );
+              }
+              (next ? "日志自动滚动已开启" : "日志自动滚动已关闭").toast();
             },
             elevation: 2,
             child: Icon(
