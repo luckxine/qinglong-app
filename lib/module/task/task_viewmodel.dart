@@ -258,11 +258,15 @@ class TaskViewModel extends BaseViewModel {
   /// 对已拉取的全量数据按当前设置本地排序（不发起请求）
   void applySort() {
     if (!sorting) return;
+    // list 与当前 Tab 子列表共用同一份「下次运行」起算时间，
+    // 避免两次 DateTime.now() 跨分钟导致两边排序键不一致
+    final DateTime now = DateTime.now();
     applyTaskSort(
       list,
       field: sortField,
       asc: sortAsc,
       timezone: panelTimezone,
+      now: now,
     );
     if (!identical(_currentList, list)) {
       applyTaskSort(
@@ -270,6 +274,7 @@ class TaskViewModel extends BaseViewModel {
         field: sortField,
         asc: sortAsc,
         timezone: panelTimezone,
+        now: now,
       );
     }
     notifyListeners();

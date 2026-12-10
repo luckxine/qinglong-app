@@ -144,6 +144,32 @@ void main() {
       expect(idsOf(items), <String?>["soon", "later", "never"]);
     });
 
+    test('缺少 sId 时按对象区分，不会共用缓存', () {
+      final TaskBean soon = TaskBean(
+        name: "soon",
+        schedule: "*/5 * * * *",
+        created: 1,
+      );
+      final TaskBean later = TaskBean(
+        name: "later",
+        schedule: "0 0 * * *",
+        created: 2,
+      );
+
+      final List<TaskBean> items = <TaskBean>[later, soon];
+      applyTaskSort(
+        items,
+        field: TaskSortField.nextRun,
+        asc: true,
+        timezone: "Asia/Shanghai",
+        now: now,
+      );
+      expect(
+        items.map((TaskBean e) => e.name).toList(),
+        <String?>["soon", "later"],
+      );
+    });
+
     test('降序时空值依然沉底', () {
       final TaskBean soon = TaskBean(
         sId: "soon",

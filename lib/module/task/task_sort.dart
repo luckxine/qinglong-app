@@ -43,12 +43,14 @@ void applyTaskSort(
 }) {
   if (field == TaskSortField.none) return;
 
-  // 下次运行需要解析 cron，先按任务算一次，避免比较器里重复推算
-  final Map<String, DateTime?> nextRunCache = <String, DateTime?>{};
+  // 下次运行需要解析 cron，先按任务算一次，避免比较器里重复推算。
+  // 直接以对象为 key：TaskBean 未重写 ==/hashCode，Map 走身份比较，
+  // 即使 hashCode 相同也能通过 == 区分，不会出现 sId 缺失时撞槽。
+  final Map<TaskBean, DateTime?> nextRunCache = <TaskBean, DateTime?>{};
   if (field == TaskSortField.nextRun) {
     final DateTime start = now ?? DateTime.now();
     for (final TaskBean item in items) {
-      nextRunCache[_sortKey(item)] = nextRunOf(
+      nextRunCache[item] = nextRunOf(
         item,
         timezone: timezone,
         from: start,
@@ -72,19 +74,12 @@ void applyTaskSort(
   });
 }
 
-/// 缓存 key：优先用 sId，缺失时退化为对象身份
-String _sortKey(TaskBean item) {
-  final String? id = item.sId;
-  if (id != null && id.isNotEmpty) return "s:$id";
-  return "i:${identityHashCode(item)}";
-}
-
 int _compareByField(
   TaskSortField field,
   TaskBean a,
   TaskBean b,
   bool asc,
-  Map<String, DateTime?> nextRunCache,
+  Map<TaskBean, DateTime?> nextRunCache,
 ) {
   switch (field) {
     case TaskSortField.lastExecution:
@@ -92,11 +87,7 @@ int _compareByField(
     case TaskSortField.lastStart:
       return _compareInt(a.lastRunningTime, b.lastRunningTime, asc);
     case TaskSortField.nextRun:
-      return _compareTime(
-        nextRunCache[_sortKey(a)],
-        nextRunCache[_sortKey(b)],
-        asc,
-      );
+      return _compareTime(nextRunCache[a], nextRunCache[b], asc);
     case TaskSortField.name:
       return _compareName(a.name, b.name, asc);
     case TaskSortField.created:
