@@ -20,6 +20,7 @@ import 'package:qinglong_app/module/task/add_task_page.dart';
 import 'package:qinglong_app/module/task/intime_log/intime_log_page.dart';
 import 'package:qinglong_app/module/task/task_bean.dart';
 import 'package:qinglong_app/module/task/task_script_parser.dart';
+import 'package:qinglong_app/module/task/task_sort.dart';
 import 'package:qinglong_app/module/task/task_viewmodel.dart';
 import 'package:qinglong_app/utils/extension.dart';
 import 'package:qinglong_app/utils/sp_utils.dart';
@@ -361,6 +362,29 @@ class TaskPageState extends ConsumerState<TaskPage>
             },
           ),
           actions: [
+            // 排序入口：编辑模式下隐藏，避免与多选操作抢位置
+            if (!editMode)
+              Consumer(
+                builder: (context, ref, _) {
+                  final TaskViewModel sortModel = ref.watch(
+                    SingleAccountPageState.ofTaskProvider(context)(
+                      getProviderName(context),
+                    ),
+                  );
+                  return CupertinoButton(
+                    color: Colors.transparent,
+                    padding: EdgeInsets.zero,
+                    onPressed: () => showTaskSortSheet(context),
+                    child: Icon(
+                      CupertinoIcons.arrow_up_arrow_down,
+                      size: 24,
+                      color: sortModel.sorting
+                          ? Theme.of(context).primaryColor
+                          : Theme.of(context).appBarTheme.iconTheme?.color,
+                    ),
+                  );
+                },
+              ),
             CupertinoButton(
               color: Colors.transparent,
               padding: EdgeInsets.zero,
@@ -1137,7 +1161,15 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
     final TaskViewModel model = widget.model;
     final TextStyle style = TextStyle(fontSize: 13, color: descColor);
     Widget child;
-    if (model.loadingMore) {
+    if (model.sorting) {
+      final int shown = widget.list.length;
+      child = Text(
+        model.sortTruncated
+            ? "任务过多，仅对前 $shown 条排序"
+            : "已按「${taskSortFieldLabel(model.sortField)}」排序 · 共 $shown 条",
+        style: style,
+      );
+    } else if (model.loadingMore) {
       child = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1430,8 +1462,8 @@ class TaskItemCell extends StatelessWidget {
                                     child: Text(
                                       (bean.lastExecutionTime == null ||
                                               bean.lastExecutionTime == 0)
-                                          ? "-"
-                                          : Utils.formatMessageTime(
+                                          ? "从未执行"
+                                          : Utils.formatRelativeTime(
                                               bean.lastExecutionTime!,
                                             ),
                                       maxLines: 1,
@@ -1775,4 +1807,152 @@ class EditModeButton extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// 排序面板：选择排序字段，再次点击当前字段翻转方向。
+void showTaskSortSheet(BuildContext pageContext) {
+  showCupertinoModalPopup(
+    useRootNavigator: false,
+    context: pageContext,
+    builder: (popupContext) {
+      return Consumer(
+        builder: (context, ref, _) {
+          final TaskViewModel model = ref.watch(
+            SingleAccountPageState.ofTaskProvider(pageContext)(
+              getProviderName(pageContext),
+            ),
+          );
+          final bool dark = ref.watch(themeProvider).themeMode == modeDark;
+          final ThemeColors themeColor = ref.watch(themeProvider).themeColor;
+          final Color sheetBg = dark ? const Color(0xFF232326) : Colors.white;
+          final Color borderColor = dark
+              ? const Color(0xFF2E2E31)
+              : const Color(0xFFE6E8EC);
+          final Color descColor = dark
+              ? const Color(0xFF9D9DA2)
+              : const Color(0xFF8A8F99);
+
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: sheetBg,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: borderColor, width: 1),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 4, 10, 4),
+                        child: Row(
+                          children: <Widget>[
+                            Text(
+                              "排序方式",
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: themeColor.titleColor(),
+                              ),
+                            ),
+                            const Spacer(),
+                            CupertinoButton(
+                              padding: EdgeInsets.zero,
+                              onPressed: () =>
+                                  Navigator.of(popupContext).pop(),
+                              child: const Text(
+                                "完成",
+                                style: TextStyle(fontSize: 15),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      addDivider(),
+                      ..._buildSortOptions(
+                        model: model,
+                        titleColor: themeColor.titleColor(),
+                        arrowColor: ref.watch(themeProvider).primaryColor,
+                        onSelect: (TaskSortField field) {
+                          // 点默认顺序取消排序；点当前字段翻转方向；换字段用默认方向
+                          final bool nextAsc = field == TaskSortField.none
+                              ? false
+                              : (model.sortField == field
+                                    ? !model.sortAsc
+                                    : taskSortDefaultAsc(field));
+                          Navigator.of(popupContext).pop();
+                          model.setSort(pageContext, field, nextAsc);
+                        },
+                      ),
+                      if (model.sortField == TaskSortField.nextRun) ...[
+                        addDivider(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+                          child: Text(
+                            "下次运行按面板时区计算，面板时区获取失败时按 Asia/Shanghai",
+                            style: TextStyle(fontSize: 12, color: descColor),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
+/// 排序字段行：左侧标签，右侧仅当前字段显示方向箭头。
+List<Widget> _buildSortOptions({
+  required TaskViewModel model,
+  required Color titleColor,
+  required Color arrowColor,
+  required ValueChanged<TaskSortField> onSelect,
+}) {
+  final List<Widget> rows = <Widget>[];
+  final List<TaskSortField> fields = TaskSortField.values;
+  for (int i = 0; i < fields.length; i++) {
+    if (i > 0) rows.add(addDivider());
+    final TaskSortField field = fields[i];
+    final bool isSelected = field == model.sortField;
+    rows.add(
+      Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: () => onSelect(field),
+          child: SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      taskSortFieldLabel(field),
+                      style: TextStyle(color: titleColor, fontSize: 15.5),
+                    ),
+                  ),
+                  // 默认顺序没有方向语义，不显示箭头
+                  if (isSelected && field != TaskSortField.none)
+                    Text(
+                      model.sortAsc ? "↑" : "↓",
+                      style: TextStyle(color: arrowColor, fontSize: 18),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return rows;
 }

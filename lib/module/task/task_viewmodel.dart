@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:qinglong_app/base/base_viewmodel.dart';
 import 'package:qinglong_app/base/http/http.dart';
@@ -5,7 +7,9 @@ import 'package:qinglong_app/base/single_account_page.dart';
 import 'package:qinglong_app/module/home/system_bean.dart';
 import 'package:qinglong_app/module/task/task_bean.dart';
 import 'package:qinglong_app/module/task/task_merge.dart';
+import 'package:qinglong_app/module/task/task_sort.dart';
 import 'package:qinglong_app/utils/extension.dart';
+import 'package:qinglong_app/utils/sp_utils.dart';
 
 import '../../main.dart';
 
@@ -47,6 +51,28 @@ class TaskViewModel extends BaseViewModel {
 
   /// Tab 切换时仅列表区显示 loading，保持搜索框与状态栏可交互
   bool tabLoading = false;
+
+  /// 排序字段：默认顺序时不分页、不做本地排序
+  TaskSortField sortField = TaskSortField.none;
+  bool sortAsc = false;
+
+  /// 服务端任务数超过单次拉取上限时，只对已拉取部分排序
+  bool sortTruncated = false;
+
+  /// 面板时区，用于推算「下次运行」；为空时回退 Asia/Shanghai
+  String? panelTimezone;
+
+  /// 排序时一次拉取的条数上限
+  static const int sortMaxSize = 2000;
+
+  bool get sorting => sortField != TaskSortField.none;
+
+  /// 排序偏好按账号隔离
+  int _accountIndex = 0;
+  bool _sortPrefLoaded = false;
+
+  /// 是否已尝试拉取面板时区，避免每次切换排序都请求
+  bool _tzTried = false;
 
   /// 请求令牌：快速切换状态/搜索时丢弃过期响应
   int _requestSeq = 0;
@@ -92,6 +118,15 @@ class TaskViewModel extends BaseViewModel {
     String? search,
     int? tab,
   ]) async {
+    // 排序偏好按账号隔离，首次加载时读取一次
+    _accountIndex = SingleAccountPageState.of(context)?.index ?? 0;
+    if (!_sortPrefLoaded) {
+      _sortPrefLoaded = true;
+      sortField = _parseSortField(
+        SpUtil.getString("taskSortField_$_accountIndex"),
+      );
+      sortAsc = SpUtil.getBool("taskSortAsc_$_accountIndex");
+    }
     // 重新拉取第一页意味着此前翻页失败状态失效
     loadMoreFailed = false;
     if (search != null) {
@@ -122,7 +157,7 @@ class TaskViewModel extends BaseViewModel {
     ).isUpperVersion2_13_9()) {
       var temp = await SingleAccountPageState.ofApi(context).crons2_13_09(
         page: 1,
-        size: pageSize,
+        size: sorting ? sortMaxSize : pageSize,
         search: lastSearch,
         filters: _tabFilters(),
       );
@@ -136,9 +171,14 @@ class TaskViewModel extends BaseViewModel {
         page = 1;
         final int? serverTotal = temp.bean?.total;
         total = serverTotal ?? data.length;
-        hasMore = serverTotal != null
-            ? data.length < serverTotal
-            : data.length >= pageSize;
+        // 任务数超过单次拉取上限时，只能对已拉取的前若干条排序
+        sortTruncated =
+            sorting && serverTotal != null && data.length < serverTotal;
+        hasMore = sorting
+            ? false
+            : (serverTotal != null
+                  ? data.length < serverTotal
+                  : data.length >= pageSize);
         if (currentTab == 1) {
           running.clear();
           running.addAll(data);
@@ -148,8 +188,11 @@ class TaskViewModel extends BaseViewModel {
         } else if (currentTab == 3) {
           disabled.clear();
           disabled.addAll(data);
-        } else if (context.mounted) {
+        } else if (context.mounted && !sorting) {
           sortList(context);
+        }
+        if (sorting) {
+          applySort();
         }
         tabLoading = false;
         // 列表为空也保持 content：状态栏常驻，空态由列表区展示
@@ -183,7 +226,11 @@ class TaskViewModel extends BaseViewModel {
         list.clear();
         list.addAll(result.bean!);
         hasMore = false;
-        if (context.mounted) {
+        // 低版本面板返回全量数据，不存在截断
+        sortTruncated = false;
+        if (sorting) {
+          applySort();
+        } else if (context.mounted) {
           sortList(context);
         }
         tabLoading = false;
@@ -208,8 +255,91 @@ class TaskViewModel extends BaseViewModel {
     }
   }
 
+  /// 对已拉取的全量数据按当前设置本地排序（不发起请求）
+  void applySort() {
+    if (!sorting) return;
+    applyTaskSort(
+      list,
+      field: sortField,
+      asc: sortAsc,
+      timezone: panelTimezone,
+    );
+    if (!identical(_currentList, list)) {
+      applyTaskSort(
+        _currentList,
+        field: sortField,
+        asc: sortAsc,
+        timezone: panelTimezone,
+      );
+    }
+    notifyListeners();
+  }
+
+  /// 切换排序字段与方向，重新拉取第一页后本地排序
+  Future<void> setSort(
+    BuildContext context,
+    TaskSortField field,
+    bool asc,
+  ) async {
+    sortField = field;
+    sortAsc = asc;
+    SpUtil.putString("taskSortField_$_accountIndex", field.name);
+    SpUtil.putBool("taskSortAsc_$_accountIndex", asc);
+
+    page = 1;
+    hasMore = true;
+    loadMoreFailed = false;
+    sortTruncated = false;
+
+    // 首次按「下次运行」排序时补拉面板时区，失败按默认时区兜底
+    if (field == TaskSortField.nextRun &&
+        panelTimezone == null &&
+        !_tzTried) {
+      _tzTried = true;
+      await _loadPanelTimezone(context);
+    }
+
+    if (!context.mounted) return;
+    tabLoading = true;
+    notifyListeners();
+    await loadData(context, false);
+  }
+
+  /// 读取面板时区（GET /system/config 的 info.timezone），失败静默
+  Future<void> _loadPanelTimezone(BuildContext context) async {
+    try {
+      final HttpResponse<String> response = await SingleAccountPageState.ofApi(
+        context,
+      ).systemConfig();
+      if (!response.success) return;
+      final dynamic decoded = jsonDecode(response.bean ?? "{}");
+      if (decoded is! Map) return;
+      final dynamic info = decoded["info"];
+      final Map data = info is Map ? info : decoded;
+      final dynamic timezone = data["timezone"];
+      if (timezone == null) return;
+      final String value = timezone.toString().trim();
+      if (value.isEmpty) return;
+      panelTimezone = value;
+    } catch (_) {
+      // 时区获取失败不影响排序
+    }
+  }
+
+  TaskSortField _parseSortField(String value) {
+    for (final TaskSortField field in TaskSortField.values) {
+      if (field.name == value) return field;
+    }
+    return TaskSortField.none;
+  }
+
   /// 返回页面/恢复前台时的软刷新：只重拉已加载区间，保持 page 与滚动位置。
   Future<void> refreshLoaded(BuildContext context) async {
+    // 排序模式下不做增量合并，直接重拉全量并重新排序
+    if (sorting) {
+      await loadData(context, false);
+      return;
+    }
     // 生命周期回调可能在注册表未就绪时到达（测试 teardown、登出瞬间等）
     final int accountIndex = SingleAccountPageState.of(context)?.index ?? 0;
     if (!getIt.isRegistered<SystemBean>(
@@ -319,6 +449,8 @@ class TaskViewModel extends BaseViewModel {
 
   /// 加载下一页（列表滚动到底部时触发）
   Future<void> loadMore(BuildContext context) async {
+    // 排序模式下已一次性拉取全量数据，不再翻页
+    if (sorting) return;
     if (tabLoading || loadingMore || !hasMore || loadMoreFailed) {
       return;
     }

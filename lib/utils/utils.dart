@@ -117,6 +117,36 @@ class Utils {
       return DateFormat("yyyy/M/d HH:mm").format(chatTime);
     }
   }
+
+  /// 相对时间：刚刚 / N 分钟前 / N 小时后 / N 天前；超过一周退回具体时间。
+  /// 兼容 10 位秒与 13 位毫秒时间戳，0 或异常值返回 "-"。
+  static String formatRelativeTime(int time) {
+    if (time <= 0) return "-";
+    DateTime target;
+    try {
+      target = time.toString().length == 10
+          ? DateTime.fromMillisecondsSinceEpoch(time * 1000)
+          : DateTime.fromMillisecondsSinceEpoch(time);
+    } catch (e) {
+      return "-";
+    }
+
+    final int diffSeconds = target.difference(DateTime.now()).inSeconds;
+    if (diffSeconds >= 0) {
+      // 未来时间
+      if (diffSeconds < 60) return "即将";
+      if (diffSeconds < 60 * 60) return "${diffSeconds ~/ 60} 分钟后";
+      if (diffSeconds < 24 * 60 * 60) return "${diffSeconds ~/ 3600} 小时后";
+    } else {
+      // 过去时间
+      final int pastSeconds = -diffSeconds;
+      if (pastSeconds < 60) return "刚刚";
+      if (pastSeconds < 60 * 60) return "${pastSeconds ~/ 60} 分钟前";
+      if (pastSeconds < 24 * 60 * 60) return "${pastSeconds ~/ 3600} 小时前";
+      if (pastSeconds < 7 * 24 * 60 * 60) return "${pastSeconds ~/ 86400} 天前";
+    }
+    return formatMessageTime(target.millisecondsSinceEpoch);
+  }
 }
 
 String getProviderName(BuildContext context) {
