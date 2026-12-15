@@ -239,4 +239,169 @@ void main() {
       expect(idsOf(descItems), <String?>["b", "a"]);
     });
   });
+
+  group('applyTaskSort 禁用沉底', () {
+    test('禁用任务最近执行最新仍排在启用任务之后', () {
+      final TaskBean enabledOld = TaskBean(
+        sId: "enabledOld",
+        lastExecutionTime: 100,
+        created: 1,
+      );
+      final TaskBean enabledNew = TaskBean(
+        sId: "enabledNew",
+        lastExecutionTime: 200,
+        created: 2,
+      );
+      final TaskBean disabledNewest = TaskBean(
+        sId: "disabledNewest",
+        lastExecutionTime: 999,
+        created: 3,
+        isDisabled: 1,
+      );
+      final TaskBean disabledOlder = TaskBean(
+        sId: "disabledOlder",
+        lastExecutionTime: 500,
+        created: 4,
+        isDisabled: 1,
+      );
+
+      final List<TaskBean> ascItems = <TaskBean>[
+        disabledNewest,
+        enabledOld,
+        disabledOlder,
+        enabledNew,
+      ];
+      applyTaskSort(
+        ascItems,
+        field: TaskSortField.lastExecution,
+        asc: true,
+      );
+      expect(
+        idsOf(ascItems),
+        <String?>["enabledOld", "enabledNew", "disabledOlder", "disabledNewest"],
+      );
+
+      final List<TaskBean> descItems = <TaskBean>[
+        disabledNewest,
+        enabledOld,
+        disabledOlder,
+        enabledNew,
+      ];
+      applyTaskSort(
+        descItems,
+        field: TaskSortField.lastExecution,
+        asc: false,
+      );
+      expect(
+        idsOf(descItems),
+        <String?>["enabledNew", "enabledOld", "disabledNewest", "disabledOlder"],
+      );
+    });
+
+    test('置顶且禁用排在禁用组最前，但在所有启用任务之后', () {
+      final TaskBean enabled = TaskBean(
+        sId: "enabled",
+        lastExecutionTime: 10,
+        created: 1,
+      );
+      final TaskBean pinnedDisabled = TaskBean(
+        sId: "pinnedDisabled",
+        lastExecutionTime: 1,
+        created: 2,
+        isPinned: 1,
+        isDisabled: 1,
+      );
+      final TaskBean normalDisabled = TaskBean(
+        sId: "normalDisabled",
+        lastExecutionTime: 500,
+        created: 3,
+        isDisabled: 1,
+      );
+
+      final List<TaskBean> items = <TaskBean>[
+        normalDisabled,
+        enabled,
+        pinnedDisabled,
+      ];
+      applyTaskSort(
+        items,
+        field: TaskSortField.lastExecution,
+        asc: false,
+      );
+      expect(
+        idsOf(items),
+        <String?>["enabled", "pinnedDisabled", "normalDisabled"],
+      );
+    });
+
+    test('启用且从未执行仍排在禁用任务之前', () {
+      final TaskBean enabledEmpty = TaskBean(sId: "enabledEmpty", created: 1);
+      final TaskBean disabledHasValue = TaskBean(
+        sId: "disabledHasValue",
+        lastExecutionTime: 999,
+        created: 2,
+        isDisabled: 1,
+      );
+
+      final List<TaskBean> ascItems = <TaskBean>[
+        disabledHasValue,
+        enabledEmpty,
+      ];
+      applyTaskSort(
+        ascItems,
+        field: TaskSortField.lastExecution,
+        asc: true,
+      );
+      expect(
+        idsOf(ascItems),
+        <String?>["enabledEmpty", "disabledHasValue"],
+      );
+
+      final List<TaskBean> descItems = <TaskBean>[
+        disabledHasValue,
+        enabledEmpty,
+      ];
+      applyTaskSort(
+        descItems,
+        field: TaskSortField.lastExecution,
+        asc: false,
+      );
+      expect(
+        idsOf(descItems),
+        <String?>["enabledEmpty", "disabledHasValue"],
+      );
+    });
+
+    test('全禁用列表内仍按字段排序', () {
+      final TaskBean b = TaskBean(sId: "b", name: "Beta", isDisabled: 1);
+      final TaskBean a = TaskBean(sId: "a", name: "alpha", isDisabled: 1);
+      final TaskBean c = TaskBean(sId: "c", name: "gamma", isDisabled: 1);
+
+      final List<TaskBean> ascItems = <TaskBean>[b, c, a];
+      applyTaskSort(ascItems, field: TaskSortField.name, asc: true);
+      expect(idsOf(ascItems), <String?>["a", "b", "c"]);
+
+      final List<TaskBean> descItems = <TaskBean>[b, c, a];
+      applyTaskSort(descItems, field: TaskSortField.name, asc: false);
+      expect(idsOf(descItems), <String?>["c", "b", "a"]);
+    });
+
+    test('默认顺序不改变原列表', () {
+      final TaskBean disabled = TaskBean(
+        sId: "disabled",
+        lastExecutionTime: 999,
+        created: 2,
+        isDisabled: 1,
+      );
+      final TaskBean enabled = TaskBean(
+        sId: "enabled",
+        lastExecutionTime: 1,
+        created: 1,
+      );
+
+      final List<TaskBean> items = <TaskBean>[disabled, enabled];
+      applyTaskSort(items, field: TaskSortField.none, asc: true);
+      expect(idsOf(items), <String?>["disabled", "enabled"]);
+    });
+  });
 }

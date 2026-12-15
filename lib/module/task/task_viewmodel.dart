@@ -717,7 +717,11 @@ class TaskViewModel extends BaseViewModel {
       ).disableTask(sId);
 
       if (response.success) {
-        "禁用成功".toast();
+        if (currentTab == 0) {
+          "已禁用，已移至下方「已禁用」分组".toast();
+        } else {
+          "禁用成功".toast();
+        }
         if (context.mounted) {
           loadData(context, false);
         }

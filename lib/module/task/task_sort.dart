@@ -30,7 +30,8 @@ bool taskSortDefaultAsc(TaskSortField f) {
 /// 对任务列表原地排序。
 ///
 /// - [TaskSortField.none] 不排序，保持服务端顺序；
-/// - 置顶任务永远在最前，不参与方向翻转；
+/// - 禁用任务整体沉底，不参与方向翻转；
+/// - 启用段内、禁用段内各自置顶最前，置顶不参与方向翻转；
 /// - 空值永远沉底，不随升/降翻转；
 /// - [timezone] 仅用于「下次运行」推算；
 /// - [now] 用于固定「下次运行」的起算时间，便于测试。
@@ -59,7 +60,12 @@ void applyTaskSort(
   }
 
   items.sort((a, b) {
-    // 置顶始终最前
+    // 已禁用整体沉底：启用在前，禁用在后
+    final int disabled =
+        (a.isDisabled == 1 ? 1 : 0) - (b.isDisabled == 1 ? 1 : 0);
+    if (disabled != 0) return disabled;
+
+    // 启用段内、禁用段内各自置顶最前
     final int pinned = (b.isPinned == 1 ? 1 : 0) - (a.isPinned == 1 ? 1 : 0);
     if (pinned != 0) return pinned;
 

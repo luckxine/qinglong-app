@@ -19,6 +19,7 @@ import 'package:qinglong_app/base/ui/search_cell.dart';
 import 'package:qinglong_app/module/task/add_task_page.dart';
 import 'package:qinglong_app/module/task/intime_log/intime_log_page.dart';
 import 'package:qinglong_app/module/task/task_bean.dart';
+import 'package:qinglong_app/module/task/task_groups.dart';
 import 'package:qinglong_app/module/task/task_script_parser.dart';
 import 'package:qinglong_app/module/task/task_sort.dart';
 import 'package:qinglong_app/module/task/task_viewmodel.dart';
@@ -55,7 +56,33 @@ class TaskPageState extends ConsumerState<TaskPage>
   bool editMode = false;
   Set<String> checkedIds = <String>{};
 
+  /// 全部 Tab 中「已禁用」分组是否收起（按账号分别记忆）
+  bool disabledCollapsed = true;
+  bool _disabledPrefLoaded = false;
+
   GlobalKey<RefreshIndicatorState> refreshKey = GlobalKey();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_disabledPrefLoaded) {
+      _disabledPrefLoaded = true;
+      final int index = SingleAccountPageState.of(context)?.index ?? 0;
+      disabledCollapsed = SpUtil.getBool(
+        "taskDisabledCollapsed_$index",
+        defValue: true,
+      );
+    }
+  }
+
+  /// 切换「已禁用」分组的展开/收起，并写回当前账号偏好
+  void _toggleDisabledGroup() {
+    final int index = SingleAccountPageState.of(context)?.index ?? 0;
+    setState(() {
+      disabledCollapsed = !disabledCollapsed;
+    });
+    SpUtil.putBool("taskDisabledCollapsed_$index", disabledCollapsed);
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -240,26 +267,12 @@ class TaskPageState extends ConsumerState<TaskPage>
                     child: editMode
                         ? Text(
                             checkedIds.length ==
-                                    getListByType(
-                                      _tabController?.index ?? 0,
-                                    ).where((item) {
-                                      if (searchText.text.isEmpty ||
-                                          (item.name?.toLowerCase().contains(
-                                                searchText.text.toLowerCase(),
-                                              ) ??
-                                              false) ||
-                                          (item.command?.toLowerCase().contains(
-                                                searchText.text.toLowerCase(),
-                                              ) ??
-                                              false) ||
-                                          (item.schedule?.contains(
-                                                searchText.text.toLowerCase(),
-                                              ) ??
-                                              false)) {
-                                        return true;
-                                      }
-                                      return false;
-                                    }).length
+                                    filterTasksBySearch(
+                                      getListByType(
+                                        _tabController?.index ?? 0,
+                                      ),
+                                      searchText.text,
+                                    ).length
                                 ? "全不选"
                                 : "全选",
                             style: TextStyle(
@@ -455,53 +468,19 @@ class TaskPageState extends ConsumerState<TaskPage>
               padding: EdgeInsets.zero,
               onPressed: () {
                 if (editMode) {
-                  if (checkedIds.length ==
-                      getListByType(_tabController?.index ?? 0).where((item) {
-                        if (searchText.text.isEmpty ||
-                            (item.name?.toLowerCase().contains(
-                                  searchText.text.toLowerCase(),
-                                ) ??
-                                false) ||
-                            (item.command?.toLowerCase().contains(
-                                  searchText.text.toLowerCase(),
-                                ) ??
-                                false) ||
-                            (item.schedule?.contains(
-                                  searchText.text.toLowerCase(),
-                                ) ??
-                                false)) {
-                          return true;
-                        }
-                        return false;
-                      }).length) {
+                  final List<TaskBean> visible = filterTasksBySearch(
+                    getListByType(_tabController?.index ?? 0),
+                    searchText.text,
+                  );
+                  if (checkedIds.length == visible.length) {
                     //全不选
                     checkedIds.clear();
                     setState(() {});
                   } else {
-                    //全选
+                    //全选：含折叠组内的任务，数据源仍是当前 Tab 全量列表
                     checkedIds.clear();
                     checkedIds.addAll(
-                      getListByType(_tabController?.index ?? 0)
-                          .where((item) {
-                            if (searchText.text.isEmpty ||
-                                (item.name?.toLowerCase().contains(
-                                      searchText.text.toLowerCase(),
-                                    ) ??
-                                    false) ||
-                                (item.command?.toLowerCase().contains(
-                                      searchText.text.toLowerCase(),
-                                    ) ??
-                                    false) ||
-                                (item.schedule?.contains(
-                                      searchText.text.toLowerCase(),
-                                    ) ??
-                                    false)) {
-                              return true;
-                            }
-                            return false;
-                          })
-                          .map((e) => e.sId ?? "")
-                          .toList(),
+                      visible.map((e) => e.sId ?? "").toList(),
                     );
                     setState(() {});
                   }
@@ -533,26 +512,12 @@ class TaskPageState extends ConsumerState<TaskPage>
                   child: editMode
                       ? Text(
                           checkedIds.length ==
-                                  getListByType(
-                                    _tabController?.index ?? 0,
-                                  ).where((item) {
-                                    if (searchText.text.isEmpty ||
-                                        (item.name?.toLowerCase().contains(
-                                              searchText.text.toLowerCase(),
-                                            ) ??
-                                            false) ||
-                                        (item.command?.toLowerCase().contains(
-                                              searchText.text.toLowerCase(),
-                                            ) ??
-                                            false) ||
-                                        (item.schedule?.contains(
-                                              searchText.text.toLowerCase(),
-                                            ) ??
-                                            false)) {
-                                      return true;
-                                    }
-                                    return false;
-                                  }).length
+                                  filterTasksBySearch(
+                                    getListByType(
+                                      _tabController?.index ?? 0,
+                                    ),
+                                    searchText.text,
+                                  ).length
                               ? "全不选"
                               : "全选",
                           style: TextStyle(
@@ -615,7 +580,8 @@ class TaskPageState extends ConsumerState<TaskPage>
                             controller: _tabController,
                             physics: const NeverScrollableScrollPhysics(),
                             children: [
-                              body(model, model.list, ref, true),
+                              body(model, model.list, ref, true,
+                                  groupDisabled: true),
                               body(model, model.running, ref, false),
                               body(model, model.idle, ref, false),
                               body(model, model.disabled, ref, false),
@@ -641,8 +607,9 @@ class TaskPageState extends ConsumerState<TaskPage>
     TaskViewModel model,
     List<TaskBean> list,
     WidgetRef ref,
-    bool needController,
-  ) {
+    bool needController, {
+    bool groupDisabled = false,
+  }) {
     return LayoutBuilder(
       builder: (context, c) {
         // 切 Tab 时只替换列表区，搜索框与状态栏保持可见可点
@@ -684,6 +651,16 @@ class TaskPageState extends ConsumerState<TaskPage>
             editMode: editMode,
             checked: checkedIds,
             onlyShowPullRepo: widget.onlyShowPullRepo,
+            groupDisabled: groupDisabled,
+            // 搜索或编辑模式下强制展开已禁用分组，且禁止折叠
+            disabledCollapsed:
+                disabledCollapsed &&
+                searchText.text.isEmpty &&
+                !editMode,
+            onToggleDisabledGroup:
+                (searchText.text.isEmpty && !editMode)
+                    ? _toggleDisabledGroup
+                    : null,
             changed: (id) {
               if (checkedIds.contains(id)) {
                 checkedIds.remove(id);
@@ -1041,6 +1018,31 @@ class TaskPageState extends ConsumerState<TaskPage>
   }
 }
 
+/// 列表扁平行的类型：任务卡片 / 分组头 / 底部状态区
+enum _TaskListRowType { task, header, footer }
+
+/// 列表行的轻量描述，避免每次构建大量 Widget
+class _TaskListRow {
+  final _TaskListRowType type;
+  final TaskBean? task;
+  final int disabledCount;
+
+  const _TaskListRow.task(TaskBean item)
+      : type = _TaskListRowType.task,
+        task = item,
+        disabledCount = 0;
+
+  const _TaskListRow.header(int count)
+      : type = _TaskListRowType.header,
+        task = null,
+        disabledCount = count;
+
+  const _TaskListRow.footer()
+      : type = _TaskListRowType.footer,
+        task = null,
+        disabledCount = 0;
+}
+
 class ListBodyWidget extends ConsumerStatefulWidget {
   final TaskViewModel model;
   final List<TaskBean> list;
@@ -1049,6 +1051,9 @@ class ListBodyWidget extends ConsumerStatefulWidget {
   final Set<String> checked;
   final ValueChanged<String> changed;
   final bool onlyShowPullRepo;
+  final bool groupDisabled;
+  final bool disabledCollapsed;
+  final VoidCallback? onToggleDisabledGroup;
 
   const ListBodyWidget({
     super.key,
@@ -1059,6 +1064,9 @@ class ListBodyWidget extends ConsumerStatefulWidget {
     required this.checked,
     required this.changed,
     required this.onlyShowPullRepo,
+    required this.groupDisabled,
+    required this.disabledCollapsed,
+    required this.onToggleDisabledGroup,
   });
 
   @override
@@ -1071,6 +1079,33 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
   Widget build(BuildContext context) {
     super.build(context);
     final Color descColor = ref.watch(themeProvider).themeColor.descColor();
+    // 先过滤再分组成扁平行，保证下标、全选数量与展示一致
+    final List<TaskBean> visible = filterTasksBySearch(
+      widget.list,
+      widget.searchText,
+    );
+    final List<_TaskListRow> rows = <_TaskListRow>[];
+    if (widget.groupDisabled) {
+      final TaskGroups groups = splitTaskGroups(visible);
+      for (final TaskBean item in groups.enabled) {
+        rows.add(_TaskListRow.task(item));
+      }
+      if (groups.disabled.isNotEmpty) {
+        rows.add(_TaskListRow.header(groups.disabled.length));
+        if (!widget.disabledCollapsed) {
+          for (final TaskBean item in groups.disabled) {
+            rows.add(_TaskListRow.task(item));
+          }
+        }
+      }
+    } else {
+      for (final TaskBean item in visible) {
+        rows.add(_TaskListRow.task(item));
+      }
+    }
+    // 末项为翻页状态区
+    rows.add(const _TaskListRow.footer());
+
     // 监听内层列表自身的滚动：外层 NestedScrollView 的 maxScrollExtent 只覆盖头部，
     // 不能作为翻页触发依据
     return NotificationListener<ScrollNotification>(
@@ -1098,64 +1133,72 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
         physics: const NeverScrollableScrollPhysics(),
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         itemBuilder: (context, index) {
-          // 末项为翻页状态区
-          if (index == widget.list.length) {
-            return _buildFooter(context, descColor);
+          final _TaskListRow row = rows[index];
+          if (row.type == _TaskListRowType.footer) {
+            return _buildFooter(context, descColor, visible.length);
           }
-          TaskBean item = widget.list[index];
-          if (widget.searchText.isEmpty ||
-              (item.name?.toLowerCase().contains(
-                    widget.searchText.toLowerCase(),
-                  ) ??
-                  false) ||
-              (item.command?.toLowerCase().contains(
-                    widget.searchText.toLowerCase(),
-                  ) ??
-                  false) ||
-              (item.schedule?.contains(widget.searchText.toLowerCase()) ??
-                  false)) {
-            return TaskItemCell(
-              item,
-              ref,
-              editMode: widget.editMode,
-              checkedCallback: (id) {
-                widget.changed(id);
-              },
-              checked: widget.checked.contains(widget.list[index].sId),
-            );
-          } else {
-            return const SizedBox.shrink();
+          if (row.type == _TaskListRowType.header) {
+            return _buildDisabledHeader(descColor, row.disabledCount);
           }
+          final TaskBean item = row.task!;
+          return TaskItemCell(
+            item,
+            ref,
+            editMode: widget.editMode,
+            checkedCallback: (id) {
+              widget.changed(id);
+            },
+            checked: widget.checked.contains(item.sId),
+          );
         },
-        itemCount: widget.list.length + 1,
+        itemCount: rows.length,
         separatorBuilder: (BuildContext context, int index) {
-          if (index >= widget.list.length) {
-            return const SizedBox.shrink();
-          }
-          TaskBean item = widget.list[index];
-          if (widget.searchText.isEmpty ||
-              (item.name?.toLowerCase().contains(
-                    widget.searchText.toLowerCase(),
-                  ) ??
-                  false) ||
-              (item.command?.toLowerCase().contains(
-                    widget.searchText.toLowerCase(),
-                  ) ??
-                  false) ||
-              (item.schedule?.contains(widget.searchText.toLowerCase()) ??
-                  false)) {
-            // 与环境变量列表一致：不加额外间隔，靠卡片自身 margin 形成间距
-            return const SizedBox.shrink();
-          } else {
-            return const SizedBox.shrink();
-          }
+          // 与环境变量列表一致：不加额外间隔，靠卡片自身 margin 形成间距
+          return const SizedBox.shrink();
         },
       ),
     );
   }
 
+  /// 「已禁用」分组头：整行可点切换展开/收起，不画分隔线
+  Widget _buildDisabledHeader(Color descColor, int count) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: widget.onToggleDisabledGroup,
+        child: SizedBox(
+          height: 40,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 15),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  widget.disabledCollapsed
+                      ? Icons.chevron_right
+                      : Icons.expand_more,
+                  size: 18,
+                  color: descColor,
+                ),
+                Text(
+                  "已禁用",
+                  style: TextStyle(fontSize: 14, color: descColor),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  "$count",
+                  style: TextStyle(fontSize: 12, color: descColor),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   /// 列表底部翻页状态区：加载中 / 失败重试 / 没有更多 / 上拉加载
-  Widget _buildFooter(BuildContext context, Color descColor) {
+  /// [shown] 为当前搜索过滤后的条数，不随折叠变化
+  Widget _buildFooter(BuildContext context, Color descColor, int shown) {
     if (widget.onlyShowPullRepo) {
       return const SizedBox.shrink();
     }
@@ -1163,7 +1206,6 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
     final TextStyle style = TextStyle(fontSize: 13, color: descColor);
     Widget child;
     if (model.sorting) {
-      final int shown = widget.list.length;
       child = Text(
         model.sortTruncated
             ? "任务过多，仅对前 $shown 条排序"
