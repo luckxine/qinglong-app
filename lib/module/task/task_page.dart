@@ -377,7 +377,9 @@ class TaskPageState extends ConsumerState<TaskPage>
                     onPressed: () => showTaskSortSheet(context),
                     child: Icon(
                       CupertinoIcons.arrow_up_arrow_down,
-                      size: 24,
+                      // 双箭头字形几乎占满方框，视觉上比旁边的更多图标大，
+                      // 缩小到 20 与 AppBar 其他图标对齐；点击热区由按钮 minSize 保证
+                      size: 20,
                       color: sortModel.sorting
                           ? Theme.of(context).primaryColor
                           : Theme.of(context).appBarTheme.iconTheme?.color,
