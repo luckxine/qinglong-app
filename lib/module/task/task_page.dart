@@ -1167,7 +1167,7 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
       child: InkWell(
         onTap: widget.onToggleDisabledGroup,
         child: SizedBox(
-          height: 40,
+          height: 48,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 15),
             child: Row(
@@ -1176,17 +1176,21 @@ class _ListBodyState extends ConsumerState<ListBodyWidget>
                   widget.disabledCollapsed
                       ? Icons.chevron_right
                       : Icons.expand_more,
-                  size: 18,
+                  size: 22,
                   color: descColor,
                 ),
                 Text(
                   "已禁用",
-                  style: TextStyle(fontSize: 14, color: descColor),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                    color: descColor,
+                  ),
                 ),
                 const SizedBox(width: 6),
                 Text(
                   "$count",
-                  style: TextStyle(fontSize: 12, color: descColor),
+                  style: TextStyle(fontSize: 13, color: descColor),
                 ),
               ],
             ),
